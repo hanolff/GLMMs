@@ -12,11 +12,10 @@
 # NOTE: ziformula models the probability of a zero. A positive coefficient
 #       there means MORE zeros (fewer positive counts).
 # =============================================================================
+source("scripts/01-setup.R")
 
 library(glmmTMB)
-library(dplyr)
-library(tidyr)
-library(ggplot2)
+library(tidyverse)
 
 set.seed(2026)
 
