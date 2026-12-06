@@ -79,29 +79,40 @@ print(table(dat$y))
 # 2. Fit the hurdle model, while removing the intercept, so that the coefficients for both habitats are calculated
 # -----------------------------------------------------------------------------
 m_hurdle <- glmmTMB(
-  y ~ 0 + habitat + rain + (1 | site), # count part: habitat-specific intercepts
-  ziformula = ~ 0 + habitat + rain,    # hurdle part: habitat-specific log-odds of zero
+  y ~ 0 + habitat + habitat:rain + (1 | site), # count part: intercept and slope per habitat
+  ziformula = ~ 0 + habitat + habitat:rain,   # hurdle part: intercept and slope per habitat
   family    = truncated_nbinom2,
   data      = dat
 )
 
 summary(m_hurdle)
 
+# Use a joint likelihood-ratio test to ask whether habitat improves the fit of either part of the hurdle model.
+m_no_habitat <- update(
+  m_hurdle,
+  y ~ rain + (1 | site),
+  ziformula = ~ rain
+)
+anova(m_no_habitat, m_hurdle)
+# the test gives insufficient evidence that habitat changes the probability of zero, the distribution of positive counts, or both.
+
 cat("\nConvergence code:", m_hurdle$fit$convergence,
     "| Hessian positive definite:", m_hurdle$sdr$pdHess, "\n")
 
-# Estimates vs truth
+# Estimates vs truth. The simulation uses the same rain slope for both habitats.
 est_cond <- fixef(m_hurdle)$cond
 est_zi   <- fixef(m_hurdle)$zi
 true_cond_by_habitat <- c(
   habitatopen = unname(true_cond["(Intercept)"]),
   habitatbush = unname(true_cond["(Intercept)"] + true_cond["habitatbush"]),
-  rain = unname(true_cond["rain"])
+  "habitatopen:rain" = unname(true_cond["rain"]),
+  "habitatbush:rain" = unname(true_cond["rain"])
 )
 true_zi_by_habitat <- c(
   habitatopen = unname(true_zi["(Intercept)"]),
   habitatbush = unname(true_zi["(Intercept)"] + true_zi["habitatbush"]),
-  rain = unname(true_zi["rain"])
+  "habitatopen:rain" = unname(true_zi["rain"]),
+  "habitatbush:rain" = unname(true_zi["rain"])
 )
 
 comparison <- bind_rows(
