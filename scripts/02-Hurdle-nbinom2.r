@@ -12,9 +12,14 @@
 # NOTE: ziformula models the probability of a zero. A positive coefficient
 #       there means MORE zeros (fewer positive counts).
 # =============================================================================
-source("scripts/01-setup.R")
 
+# -----------------------------------------------------------------------------
+# 0. Install environment
+# -----------------------------------------------------------------------------
+
+source("scripts/01-setup.R")
 library(glmmTMB)
+library(DHARMa)
 library(tidyverse)
 
 set.seed(2026)
@@ -71,11 +76,11 @@ cat("\nProportion of zeros:", round(mean(dat$y == 0), 3), "\n")
 print(table(dat$y))
 
 # -----------------------------------------------------------------------------
-# 2. Fit the hurdle model
+# 2. Fit the hurdle model, while removing the intercept, so that the coefficients for both habitats are calculated
 # -----------------------------------------------------------------------------
 m_hurdle <- glmmTMB(
-  y ~ rain + habitat + (1 | site),   # count part: zero-truncated NB, with site RE
-  ziformula = ~ rain + habitat,       # hurdle part: P(zero)
+  y ~ 0 + habitat + rain + (1 | site), # count part: habitat-specific intercepts
+  ziformula = ~ 0 + habitat + rain,    # hurdle part: habitat-specific log-odds of zero
   family    = truncated_nbinom2,
   data      = dat
 )
@@ -88,12 +93,22 @@ cat("\nConvergence code:", m_hurdle$fit$convergence,
 # Estimates vs truth
 est_cond <- fixef(m_hurdle)$cond
 est_zi   <- fixef(m_hurdle)$zi
+true_cond_by_habitat <- c(
+  habitatopen = unname(true_cond["(Intercept)"]),
+  habitatbush = unname(true_cond["(Intercept)"] + true_cond["habitatbush"]),
+  rain = unname(true_cond["rain"])
+)
+true_zi_by_habitat <- c(
+  habitatopen = unname(true_zi["(Intercept)"]),
+  habitatbush = unname(true_zi["(Intercept)"] + true_zi["habitatbush"]),
+  rain = unname(true_zi["rain"])
+)
 
 comparison <- bind_rows(
   tibble(component = "count (cond)", term = names(est_cond),
-         true = true_cond[names(est_cond)], estimate = unname(est_cond)),
+         true = true_cond_by_habitat[names(est_cond)], estimate = unname(est_cond)),
   tibble(component = "zero (zi)",    term = names(est_zi),
-         true = true_zi[names(est_zi)],     estimate = unname(est_zi))
+         true = true_zi_by_habitat[names(est_zi)], estimate = unname(est_zi))
 ) %>%
   mutate(bias = estimate - true)
 
@@ -108,38 +123,35 @@ VarCorr(m_hurdle)
 # 3. Predictions (population level: random effects set to zero)
 # -----------------------------------------------------------------------------
 z <- qnorm(0.975)
-z
 
 newdat <- expand_grid(
   rain    = seq(min(dat$rain), max(dat$rain), length.out = 100),
-  habitat = factor(c("open", "bush"), levels = c("open", "bush"))
+  habitat = factor(levels(dat$habitat), levels = levels(dat$habitat))
 )
+newdat$site <- factor(NA_character_, levels = levels(dat$site))
 
-pred_cond <- predict(m_hurdle, newdata = newdat, type = "link",
-                     se.fit = TRUE, re.form = NA)   # log(mu), count part
-pred_zi   <- predict(m_hurdle, newdata = newdat, type = "zlink",
-  se.fit = TRUE, re.form = NA)
+pred_cond <- predict(m_hurdle, newdata = newdat, type = "conditional",
+                     se.fit = TRUE, re.form = NA)
+pred_zi <- predict(m_hurdle, newdata = newdat, type = "zlink",
+                   se.fit = TRUE, re.form = NA)
 
-# Mean of a zero-truncated NB given y > 0:
-#   E[y | y > 0] = mu / (1 - P(0)),  with P(0) = (size / (size + mu))^size
-mean_pos <- function(eta, size) {
-  mu <- exp(eta)
-  mu / (1 - (size / (size + mu))^size)
-}
+# Delta-method intervals on the log scale of the truncation-adjusted mean.
+log_mu_pos <- log(pred_cond$fit)
+log_mu_pos_se <- pred_cond$se.fit / pred_cond$fit
 
 pred <- newdat %>%
   mutate(
     presence    = plogis(-pred_zi$fit),                          # P(y > 0)
     presence_lo = plogis(-(pred_zi$fit + z * pred_zi$se.fit)),
     presence_hi = plogis(-(pred_zi$fit - z * pred_zi$se.fit)),
-    mu_pos      = mean_pos(pred_cond$fit, phi_hat),              # E[y | y > 0]
-    mu_pos_lo   = mean_pos(pred_cond$fit - z * pred_cond$se.fit, phi_hat),
-    mu_pos_hi   = mean_pos(pred_cond$fit + z * pred_cond$se.fit, phi_hat),
-    expected    = presence * mu_pos                              # E[y] overall
+    mu_pos      = pred_cond$fit,                                # E[y | y > 0]
+    mu_pos_lo   = pmax(1, exp(log_mu_pos - z * log_mu_pos_se)),
+    mu_pos_hi   = exp(log_mu_pos + z * log_mu_pos_se),
+    expected    = presence * mu_pos                            # E[y] overall
   )
 
 # -----------------------------------------------------------------------------
-# 4. Plot
+# 4. Plot as one curve per habitat across the pooled rainfall range, with the site random effect set to zero.
 # -----------------------------------------------------------------------------
 panel_lev <- c("A. P(count > 0)",
                "B. Mean count given count > 0",
@@ -189,8 +201,6 @@ if (requireNamespace("DHARMa", quietly = TRUE)) {
   plot(sim_res)
 }
 
-install.packages("DHARMa")
-library(DHARMa)
 sim_res <- DHARMa::simulateResiduals(m_hurdle, n = 500, plot = FALSE)
 plot(sim_res)
 
