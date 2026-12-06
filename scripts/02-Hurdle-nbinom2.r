@@ -79,13 +79,22 @@ print(table(dat$y))
 # 2. Fit the hurdle model, while removing the intercept, so that the coefficients for both habitats are calculated
 # -----------------------------------------------------------------------------
 m_hurdle <- glmmTMB(
-  y ~ 0 + habitat + habitat:rain + (1 | site), # count part: intercept and slope per habitat
+  y ~ 0 + habitat + rain + habitat:rain + (1 | site), # count part: intercept and slope per habitat
   ziformula = ~ 0 + habitat + habitat:rain,   # hurdle part: intercept and slope per habitat
   family    = truncated_nbinom2,
   data      = dat
 )
-
 summary(m_hurdle)
+
+# Use a joint likelihood-ratio test to ask whether the interaction habitat:rain improves the fit of either part of the hurdle model.
+m_no_interaction <- glmmTMB(
+  y ~ 0 + habitat + rain + (1 | site), # count part: intercept and slope per habitat
+  ziformula = ~ 0 + habitat + habitat:rain,   # hurdle part: intercept and slope per habitat
+  family    = truncated_nbinom2,
+  data      = dat
+)
+anova(m_no_interaction, m_hurdle)
+# model with the interaction is not significantly better 
 
 # Use a joint likelihood-ratio test to ask whether habitat improves the fit of either part of the hurdle model.
 m_no_habitat <- update(
@@ -95,6 +104,7 @@ m_no_habitat <- update(
 )
 anova(m_no_habitat, m_hurdle)
 # the test gives insufficient evidence that habitat changes the probability of zero, the distribution of positive counts, or both.
+# but if it would be significant: 
 
 cat("\nConvergence code:", m_hurdle$fit$convergence,
     "| Hessian positive definite:", m_hurdle$sdr$pdHess, "\n")
